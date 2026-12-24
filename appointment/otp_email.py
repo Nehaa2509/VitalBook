@@ -2,11 +2,53 @@ import os
 import requests
 import json
 from django.conf import settings
+from django.core.mail import EmailMultiAlternatives, get_connection
+from django.utils.html import strip_tags
 
-def send_transactional_email(to_email, subject, html_content, to_name=""):
+
+def _send_via_django_email(to_email, subject, html_content):
+    """
+    Sends transactional email using Django's configured EMAIL_BACKEND (e.g. Gmail SMTP).
+    Returns True on success, False on failure.
+    """
+    backend = getattr(settings, 'EMAIL_BACKEND', '')
+    if 'smtp' in backend.lower():
+        if not getattr(settings, 'EMAIL_HOST_USER', '') or not getattr(settings, 'EMAIL_HOST_PASSWORD', ''):
+            print("[ERROR] SMTP credentials (EMAIL_HOST_USER / EMAIL_HOST_PASSWORD) are not configured.")
+            return False
+
+    from_email = (
+        getattr(settings, 'DEFAULT_FROM_EMAIL', '')
+        or getattr(settings, 'EMAIL_HOST_USER', '')
+        or 'noreply@vitalbook.in'
+    )
+    text_content = strip_tags(html_content)
+
+    try:
+        conn_kwargs = {'fail_silently': False}
+        if 'smtp' in backend.lower():
+            conn_kwargs['timeout'] = 10
+        connection = get_connection(**conn_kwargs)
+        email = EmailMultiAlternatives(
+            subject=subject,
+            body=text_content,
+            from_email=from_email,
+            to=[to_email],
+            connection=connection,
+        )
+        email.attach_alternative(html_content, "text/html")
+        email.send()
+        print(f"[OK] Email '{subject}' sent successfully to {to_email} via Django EMAIL_BACKEND ({backend}).")
+        return True
+    except Exception as e:
+        print(f"[ERROR] Django EMAIL_BACKEND failed: {e}")
+        return False
+
+
+def _send_via_brevo_api(to_email, subject, html_content, to_name=""):
     """
     Sends transactional email using Brevo's transactional HTTP API (v3).
-    Does not raise exceptions. Returns True on success, False on failure.
+    Returns True on success, False on failure.
     """
     api_key = os.environ.get('BREVO_API_KEY') or getattr(settings, 'BREVO_API_KEY', '')
     if not api_key:
@@ -49,6 +91,17 @@ def send_transactional_email(to_email, subject, html_content, to_name=""):
     except requests.RequestException as e:
         print(f"[ERROR] Connection to Brevo failed: {e}")
         return False
+
+
+def send_transactional_email(to_email, subject, html_content, to_name=""):
+    """
+    Sends transactional email via Django's EMAIL_BACKEND (e.g. Gmail SMTP) first,
+    and falls back to Brevo's HTTP API (v3) if configured and SMTP fails.
+    Does not raise exceptions. Returns True on success, False on failure.
+    """
+    if _send_via_django_email(to_email, subject, html_content):
+        return True
+    return _send_via_brevo_api(to_email, subject, html_content, to_name=to_name)
 
 
 def send_otp_email(to_email, otp, to_name=""):

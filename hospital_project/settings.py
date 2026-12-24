@@ -113,10 +113,13 @@ DATABASES = {
 
 # If DATABASE_URL is set (e.g., on Render/Railway), use it
 if os.environ.get('DATABASE_URL'):
+    db_url = os.environ.get('DATABASE_URL')
+    is_local_db = any(h in db_url for h in ('localhost', '127.0.0.1', 'sqlite'))
     DATABASES['default'] = dj_database_url.config(
-        default=os.environ.get('DATABASE_URL'),
-        conn_max_age=600,        # keep connections alive for 10 min (reduces overhead)
-        ssl_require=not DEBUG,   # enforce SSL in production (required by Render PostgreSQL)
+        default=db_url,
+        conn_max_age=0 if 'render.com' in db_url else 600,
+        conn_health_checks=True,
+        ssl_require=not is_local_db,
     )
 
 
