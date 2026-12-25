@@ -1,6 +1,7 @@
 import random
 import string
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.contrib.auth import login, authenticate, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
@@ -16,7 +17,7 @@ from .forms import AppointmentForm
 from django.contrib.auth.models import User
 from . import email_utils
 from . import otp_utils
-from .otp_email import send_otp_email
+from .otp_email import send_otp_email, send_transactional_email
 from .decorators import patient_required
 from .upi_utils import create_upi_order, verify_upi_payment, create_cashfree_cancellation_order
 import json
@@ -1420,8 +1421,10 @@ def verify_otp(request):
 
         # Check expiry (10 minutes)
         if otp_created_at:
-            created_time = datetime.fromisoformat(otp_created_at.replace('+00:00', ''))
-            if datetime.utcnow() > created_time.replace(tzinfo=None) + timedelta(minutes=10):
+            created_time = datetime.fromisoformat(otp_created_at)
+            if timezone.is_naive(created_time):
+                created_time = timezone.make_aware(created_time, pytz.UTC)
+            if timezone.now() > created_time + timedelta(minutes=10):
                 messages.error(request, '⏰ OTP expired! Please register again.')
                 # Clear session
                 for key in ['reg_otp','reg_email','reg_username','reg_password','reg_first_name','reg_last_name','otp_created_at']:
@@ -1479,15 +1482,10 @@ def verify_otp(request):
                             'otp_created_at']:
                     request.session.pop(key, None)
 
-                # Send welcome email
+                # Send welcome email via non-blocking transactional helper
                 try:
-                    send_mail(
-                        subject='🎉 Welcome to VitalBook!',
-                        message=f'Welcome {user.first_name}! Your account has been verified.',
-                        from_email=django_settings.DEFAULT_FROM_EMAIL,
-                        recipient_list=[user.email],
-                        fail_silently=True,
-                        html_message=f'''
+                    login_url = request.build_absolute_uri(reverse('login'))
+                    welcome_html = f'''
 <div style="font-family:Inter,Arial,sans-serif;max-width:500px;margin:0 auto;background:white;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.1);">
     <div style="background:linear-gradient(135deg,#0d6efd,#0056b3);padding:32px;text-align:center;">
         <h1 style="color:white;margin:0;">🎉 Welcome to VitalBook!</h1>
@@ -1495,12 +1493,17 @@ def verify_otp(request):
     <div style="padding:32px;text-align:center;">
         <h2 style="color:#0f172a;">Hi {user.first_name}! 👋</h2>
         <p style="color:#64748b;">Your account has been successfully verified. You can now book appointments with top doctors.</p>
-        <a href="http://127.0.0.1:8000/login/" style="background:#0d6efd;color:white;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;margin-top:16px;">Login Now →</a>
+        <a href="{login_url}" style="background:#0d6efd;color:white;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;margin-top:16px;">Login Now →</a>
     </div>
 </div>
-                        '''
+                    '''
+                    send_transactional_email(
+                        to_email=user.email,
+                        subject='🎉 Welcome to VitalBook!',
+                        html_content=welcome_html,
+                        to_name=user.first_name,
                     )
-                except:
+                except Exception:
                     pass
 
                 messages.success(request, '✅ Account verified! Welcome to VitalBook.')

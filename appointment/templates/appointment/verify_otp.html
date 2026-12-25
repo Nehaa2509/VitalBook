@@ -295,18 +295,45 @@ const timer = setInterval(() => {
     }
 }, 1000);
 
-// Auto-submit on 6 digits
+// Prevent double-submission when auto-submit races with clicking Verify OTP
+const otpForm = document.getElementById('otpForm');
 const otpInput = document.getElementById('otpInput');
+const verifyBtn = otpForm.querySelector('.btn-otp-verify');
+let isSubmitting = false;
+
+function submitOtpOnce() {
+    if (isSubmitting) return;
+    isSubmitting = true;
+    if (verifyBtn) {
+        verifyBtn.disabled = true;
+        verifyBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verifying...';
+    }
+    otpForm.submit();
+}
+
+otpForm.addEventListener('submit', function(e) {
+    if (isSubmitting) {
+        e.preventDefault();
+        return;
+    }
+    isSubmitting = true;
+    if (verifyBtn) {
+        verifyBtn.disabled = true;
+        verifyBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verifying...';
+    }
+});
+
+// Auto-submit on 6 digits
 otpInput.addEventListener('input', function() {
     this.value = this.value.replace(/[^0-9]/g, '');
-    if (this.value.length === 6) this.closest('form').submit();
+    if (this.value.length === 6) submitOtpOnce();
 });
 otpInput.addEventListener('paste', function(e) {
     e.preventDefault();
     const pasted = (e.clipboardData || window.clipboardData).getData('text');
     const numeric = pasted.replace(/[^0-9]/g, '').substring(0, 6);
     this.value = numeric;
-    if (numeric.length === 6) this.closest('form').submit();
+    if (numeric.length === 6) submitOtpOnce();
 });
 </script>
 {% endblock %}
